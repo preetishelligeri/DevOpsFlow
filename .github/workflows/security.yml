@@ -23,7 +23,7 @@ jobs:
         run: mkdir -p reports && bandit -c pyproject.toml -r app -f json -o reports/bandit.json || (bandit -c pyproject.toml -r app; exit 1)
       - name: pip-audit (vulnerable dependencies)
         run: pip-audit -r requirements.txt --format json --output reports/pip-audit.json || (pip-audit -r requirements.txt; exit 1)
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: { name: python-security-reports, path: reports/ }
 
