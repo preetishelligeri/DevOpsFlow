@@ -1,0 +1,39 @@
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+.env
+*.pem
+*.key
+reports/
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Credentials
+*.pem
+*.key
+id_rsa
+id_ed25519
+
+# Test and build artifacts
+.coverage
+htmlcov/
+coverage.xml
+dist/
+build/
+*.egg-info/
+
+# Infrastructure state
+.terraform/
+*.tfstate
+*.tfstate.*
+
+# IDE and operating system
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

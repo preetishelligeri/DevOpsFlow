@@ -1,0 +1,95 @@
+name: Deploy
+on:
+  workflow_run:
+    workflows: ["Build and Push"]
+    types: [completed]
+    branches: [main, develop]
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Image tag to deploy (e.g. sha-abc1234 or 1.2.0)"
+        required: true
+      environment:
+        description: "Target environment"
+        type: choice
+        options: [dev, prod]
+        default: dev
+      simulate_failure:
+        description: "Start the app unhealthy to DEMONSTRATE failure + automatic rollback"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-${{ github.event.inputs.environment || 'pipeline' }}
+  cancel-in-progress: false
+
+jobs:
+  # ---------- automatic path: only when Build and Push succeeded ----------
+  deploy-dev:
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    environment: development
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ github.event.workflow_run.head_sha }}" }
+      - id: img
+        run: |
+          echo "ref=ghcr.io/$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]'):sha-${HEAD_SHA::7}" >> "$GITHUB_OUTPUT"
+        env: { HEAD_SHA: "${{ github.event.workflow_run.head_sha }}" }
+      - uses: ./.github/actions/ssh-deploy
+        with:
+          image: ${{ steps.img.outputs.ref }}
+          target_env: dev
+          host: ${{ secrets.EC2_HOST }}
+          user: ${{ secrets.EC2_USER }}
+          ssh_key: ${{ secrets.EC2_SSH_KEY }}
+          known_hosts: ${{ secrets.EC2_KNOWN_HOSTS }}
+          registry_user: ${{ github.repository_owner }}
+          registry_token: ${{ secrets.GHCR_READ_TOKEN }}
+
+  deploy-prod:
+    needs: deploy-dev
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.head_branch == 'main'
+    runs-on: ubuntu-latest
+    environment: production          # configure "Required reviewers" => manual approval gate
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ github.event.workflow_run.head_sha }}" }
+      - id: img
+        run: |
+          echo "ref=ghcr.io/$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]'):sha-${HEAD_SHA::7}" >> "$GITHUB_OUTPUT"
+        env: { HEAD_SHA: "${{ github.event.workflow_run.head_sha }}" }
+      - uses: ./.github/actions/ssh-deploy
+        with:
+          image: ${{ steps.img.outputs.ref }}
+          target_env: prod
+          host: ${{ secrets.EC2_HOST }}
+          user: ${{ secrets.EC2_USER }}
+          ssh_key: ${{ secrets.EC2_SSH_KEY }}
+          known_hosts: ${{ secrets.EC2_KNOWN_HOSTS }}
+          registry_user: ${{ github.repository_owner }}
+          registry_token: ${{ secrets.GHCR_READ_TOKEN }}
+
+  # ---------- manual path (also used for the failure demonstration) ----------
+  deploy-manual:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    environment: ${{ github.event.inputs.environment == 'prod' && 'production' || 'development' }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: img
+        run: echo "ref=ghcr.io/$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]'):${{ github.event.inputs.image_tag }}" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/ssh-deploy
+        with:
+          image: ${{ steps.img.outputs.ref }}
+          target_env: ${{ github.event.inputs.environment }}
+          extra_env: ${{ github.event.inputs.simulate_failure == 'true' && 'FORCE_UNHEALTHY=1' || '' }}
+          host: ${{ secrets.EC2_HOST }}
+          user: ${{ secrets.EC2_USER }}
+          ssh_key: ${{ secrets.EC2_SSH_KEY }}
+          known_hosts: ${{ secrets.EC2_KNOWN_HOSTS }}
+          registry_user: ${{ github.repository_owner }}
+          registry_token: ${{ secrets.GHCR_READ_TOKEN }}

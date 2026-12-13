@@ -1,0 +1,99 @@
+name: ssh-deploy
+description: Securely copy deployment scripts and deploy an image to EC2.
+
+inputs:
+  image:
+    required: true
+    description: Full image reference
+  target_env:
+    required: true
+    description: dev or prod
+  extra_env:
+    required: false
+    default: ""
+    description: Optional KEY=VALUE passed to the container
+  host:
+    required: true
+  user:
+    required: true
+  ssh_key:
+    required: true
+  known_hosts:
+    required: true
+  registry_user:
+    required: true
+  registry_token:
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        SSH_KEY: ${{ inputs.ssh_key }}
+        KNOWN_HOSTS: ${{ inputs.known_hosts }}
+        TOKEN: ${{ inputs.registry_token }}
+        HOST: ${{ inputs.host }}
+        SSH_USER: ${{ inputs.user }}
+        IMAGE: ${{ inputs.image }}
+        TARGET_ENV: ${{ inputs.target_env }}
+        REG_USER: ${{ inputs.registry_user }}
+        EXTRA_ENV: ${{ inputs.extra_env }}
+      run: |
+        set -euo pipefail
+
+        [[ "$TARGET_ENV" =~ ^(dev|prod)$ ]] || {
+          echo "Invalid deployment environment" >&2
+          exit 2
+        }
+
+        [[ "$IMAGE" =~ ^[a-zA-Z0-9._/:@-]+$ ]] || {
+          echo "Invalid image reference" >&2
+          exit 2
+        }
+
+        install -m 700 -d ~/.ssh
+        KEY_FILE="$HOME/.ssh/id_deploy"
+        trap 'rm -f "$KEY_FILE"' EXIT
+
+        printf '%s\n' "$SSH_KEY" > "$KEY_FILE"
+        chmod 600 "$KEY_FILE"
+        printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+        chmod 600 ~/.ssh/known_hosts
+
+        SSH_OPTS=(
+          -i "$KEY_FILE"
+          -o StrictHostKeyChecking=yes
+          -o BatchMode=yes
+        )
+
+        REMOTE="$SSH_USER@$HOST"
+
+        ssh "${SSH_OPTS[@]}" "$REMOTE" \
+          'mkdir -p ~/devopsflow/deployment'
+
+        scp "${SSH_OPTS[@]}" deployment/*.sh \
+          "$REMOTE:devopsflow/deployment/"
+
+        DEPLOY_ARGS=(
+          --image "$IMAGE"
+          --env "$TARGET_ENV"
+          --login-user "$REG_USER"
+        )
+
+        if [[ -n "$EXTRA_ENV" ]]; then
+          [[ "$EXTRA_ENV" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || {
+            echo "Invalid extra environment variable" >&2
+            exit 2
+          }
+          [[ "$EXTRA_ENV" != *$'\n'* && "$EXTRA_ENV" != *$'\r'* ]] || exit 2
+          DEPLOY_ARGS+=(--extra-env "$EXTRA_ENV")
+        fi
+
+        REMOTE_ARGS=""
+        printf -v REMOTE_ARGS ' %q' "${DEPLOY_ARGS[@]}"
+
+        REMOTE_COMMAND="bash ~/devopsflow/deployment/deploy.sh${REMOTE_ARGS}"
+
+        printf '%s' "$TOKEN" |
+          ssh "${SSH_OPTS[@]}" "$REMOTE" "$REMOTE_COMMAND"

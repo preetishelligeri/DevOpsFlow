@@ -1,0 +1,42 @@
+name: Rollback
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Environment to roll back"
+        type: choice
+        options: [dev, prod]
+        default: prod
+      image_tag:
+        description: "Optional: specific tag to roll back to (default = previous recorded version)"
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  rollback:
+    runs-on: ubuntu-latest
+    environment: ${{ github.event.inputs.environment == 'prod' && 'production' || 'development' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run rollback on EC2
+        env:
+          SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.EC2_KNOWN_HOSTS }}
+          HOST: ${{ secrets.EC2_HOST }}
+          SSH_USER: ${{ secrets.EC2_USER }}
+          TARGET_ENV: ${{ github.event.inputs.environment }}
+          TAG: ${{ github.event.inputs.image_tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          scp -i ~/.ssh/id_deploy -o StrictHostKeyChecking=yes deployment/*.sh "$SSH_USER@$HOST:~/devopsflow/deployment/"
+          IMG_ARG=""
+          [[ -n "$TAG" ]] && IMG_ARG="--image ghcr.io/$(echo "$REPO" | tr '[:upper:]' '[:lower:]'):$TAG"
+          ssh -i ~/.ssh/id_deploy -o StrictHostKeyChecking=yes -o BatchMode=yes "$SSH_USER@$HOST" \
+            "bash ~/devopsflow/deployment/rollback.sh --env '$TARGET_ENV' $IMG_ARG"
+          rm -f ~/.ssh/id_deploy

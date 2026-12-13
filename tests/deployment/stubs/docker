@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Fake docker CLI for testing the deploy scripts without a daemon. State lives in $STUB_STATE.
+S="${STUB_STATE:?}"; mkdir -p "$S/containers"; echo "docker $*" >> "$S/calls.log"
+cmd="$1"; shift
+case "$cmd" in
+  login|pull|logs) cat >/dev/null 2>&1 </dev/null || true; exit 0 ;;
+  image) [[ "$1" == inspect ]] && exit 0 ;;
+  container) [[ "$1" == inspect ]] && { [[ -f "$S/containers/$2" ]] && exit 0 || exit 1; } ;;
+  stop) echo stopped > "$S/containers/$1.state"; rm -f "$S/running"; exit 0 ;;
+  rename) mv "$S/containers/$1" "$S/containers/$2"; exit 0 ;;
+  rm) shift; for n in "$@"; do rm -f "$S/containers/$n" "$S/containers/$n.state"; done; exit 0 ;;   # rm -f NAME
+  start) cp "$S/containers/$1" "$S/running"; exit 0 ;;
+  run)
+    all="$*"
+    while [[ $# -gt 1 ]]; do [[ "$1" == --name ]] && name="$2"; shift; done
+    image="${@: -1}"; echo "$image" > "$S/containers/$name"; echo "$image" > "$S/running"
+    # record FORCE_UNHEALTHY so the fake curl can mimic the app
+    [[ "$all" == *FORCE_UNHEALTHY=1* ]] && echo bad >> "$S/running"
+    exit 0 ;;
+esac
+exit 0
